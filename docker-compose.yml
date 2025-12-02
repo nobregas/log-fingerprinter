@@ -1,0 +1,41 @@
+version: '3.8'
+
+services:
+  rabbitmq:
+    image: rabbitmq:3-management
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    env_file:
+      - .env
+    networks:
+      - log-net
+    healthcheck:
+      test: ["CMD", "rabbitmqctl", "status"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  load-injector:
+    build: ./load-injector
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    env_file:
+      - .env 
+    networks:
+      - log-net
+
+  analyzer:
+    build: ./analyzer
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    env_file:
+      - .env  
+    networks:
+      - log-net
+
+networks:
+  log-net:
+    driver: bridge
