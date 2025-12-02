@@ -1,76 +1,76 @@
 # High-Performance Log Fingerprinter
-## Microsserviço de Normalização de Logs utilizando Análise Léxica Determinística (DFA)
+## Log Normalization Microservice using Deterministic Lexical Analysis (DFA)
 
-### O Problema de Engenharia
+### The Engineering Problem
 
-Em sistemas distribuídos de larga escala (como Netflix, Uber ou Steam), logs não são apenas texto; são fluxos massivos de dados. Um erro recorrente pode gerar milhões de linhas de log, variando apenas metadados como IPs, Timestamps e UUIDs.
+In large-scale distributed systems (such as Netflix, Uber, or Steam), logs are not just text; they are massive data streams. A recurring error can generate millions of log lines, varying only in metadata such as IPs, Timestamps, and UUIDs.
 
-Para ferramentas de observabilidade (como Sentry ou Datadog) funcionarem, precisamos agrupar esses erros. O desafio é: **Como transformar milhões de strings variáveis em uma única assinatura ("Fingerprint") sem comprometer a performance?**
-
----
-
-### A Abordagem Ingênua (O Gargalo)
-
-A maioria das implementações utiliza **Expressões Regulares (Regex)** padrão.
-
-* **Problema:** Regex engines (NFA) sofrem com *backtracking*. Em logs complexos (JSON aninhado, UUIDs), o custo de CPU cresce exponencialmente ou linearmente de forma agressiva.
-* **Custo:** Para processar 1 milhão de logs/seg, você precisa de um cluster enorme apenas para fazer o parse de Strings.
+For observability tools (like Sentry or Datadog) to work, we need to group these errors. The challenge is: **How to transform millions of variable strings into a single signature ("Fingerprint") without compromising performance?**
 
 ---
 
-### A Solução: Autômatos Finitos Determinísticos (DFA)
+### The Naive Approach (The Bottleneck)
 
-Ao invés de usar Regex, este projeto implementa um **Scanner Léxico utilizando JFlex**.
+Most implementations use standard **Regular Expressions (Regex)**.
 
-#### Por que JFlex?
+* **Problem:** Regex engines (NFA) suffer from *backtracking*. In complex logs (nested JSON, UUIDs), CPU cost grows exponentially or aggressively linearly.
+* **Cost:** To process 1 million logs/sec, you need a huge cluster just to parse Strings.
 
-O JFlex gera uma máquina de estados (DFA) compilada em Java.
+---
 
-1.  **Single Pass Scanning:** O JFlex lê o stream de caracteres uma única vez. Não existe "voltar atrás" (backtracking). Se o caractere bate com a regra, ele avança.
-2.  **O(n) Real:** A complexidade é linear em relação ao tamanho do log, independente da complexidade dos padrões (IPs, UUIDs).
-3.  **Low Overhead:** Utiliza buffers fixos e evita a criação excessiva de Strings temporárias na Heap.
+### The Solution: Deterministic Finite Automata (DFA)
+
+Instead of using Regex, this project implements a **Lexical Scanner using JFlex**.
+
+#### Why JFlex?
+
+JFlex generates a state machine (DFA) compiled in Java.
+
+1.  **Single Pass Scanning:** JFlex reads the character stream only once. There is no "backtracking". If the character matches the rule, it advances.
+2.  **Real O(n):** Complexity is linear relative to log size, regardless of pattern complexity (IPs, UUIDs).
+3.  **Low Overhead:** Uses fixed buffers and avoids excessive creation of temporary Strings on the Heap.
 
 ---
 
 ### Benchmark: JFlex vs Java Regex
 
-Para provar a tese, implementei um benchmark interno comparando o Lexer gerado contra o `java.util.regex.Pattern` (pré-compilado e estático) processando logs JSON complexos.
+To prove the thesis, I implemented an internal benchmark comparing the generated Lexer against `java.util.regex.Pattern` (pre-compiled and static) processing complex JSON logs.
 
-**Cenário:** Logs simulando transações de microserviços contendo UUIDs, IPv4 e Payloads JSON.
+**Scenario:** Logs simulating microservice transactions containing UUIDs, IPv4, and JSON Payloads.
 
-| Tecnologia | Método | Tempo Médio (µs) | Speedup |
+| Technology | Method | Average Time (µs) | Speedup |
 | :--- | :--- | :--- | :--- |
-| **JFlex (DFA)** | Lexer / Scanner | **~15.1 µs** | **🚀 2.26x Mais Rápido** |
-| Java Regex (NFA) | replaceAll Sequencial | ~34.3 µs | Baseline |
+| **JFlex (DFA)** | Lexer / Scanner | **~15.1 µs** | **🚀 2.26x Faster** |
+| Java Regex (NFA) | replaceAll Sequential | ~34.3 µs | Baseline |
 
-> **Resultado:** O JFlex entregou mais que o dobro de performance. Em escala, isso significa reduzir a infraestrutura de processamento de logs pela metade.
-
----
-
-## Análise Crítica: Quando NÃO usar JFlex?
-
-Apesar da performance superior em escala, Autômatos Finitos não são "balas de prata". Os testes de estresse revelaram *trade-offs* importantes:
-
-* **Custo de Alocação (Overhead):** O JFlex aloca buffers internos (padronizados em 16KB, otimizados neste projeto para 4KB) para processar streams. Para logs muito curtos (< 100 bytes) ou simples, o custo de instanciar o Lexer (`new LogLexer()`) pode ser maior que o tempo de varredura.
-* **Complexidade de Manutenção:** Introduzir uma etapa de compilação de código (`.flex` -> `.java`) adiciona complexidade ao build e requer conhecimento de teoria de compiladores.
-
-### A Analogia "Caminhão vs Bicicleta"
-
-> **Regex (Bicicleta)**
-> Ideal para distâncias curtas. O `java.util.regex` é altamente otimizado pela JVM para strings pequenas. É mais rápido iniciar, mas cansa em longas distâncias.
-
-> **JFlex (Caminhão)**
-> Tem um custo de "partida" (alocação de memória), mas uma vez em movimento, processa cargas massivas e complexas (JSONs aninhados, Gigabytes de texto) sem perder velocidade.
-
-### Veredito
-
-* **Use JFlex** quando tiver alto throughput (milhares de logs/s) e estruturas complexas.
-* **Use Regex** para validações simples ou baixo volume.
+> **Result:** JFlex delivered more than double the performance. At scale, this means cutting log processing infrastructure by half.
 
 ---
 
-### Arquitetura do Sistema
+## Critical Analysis: When NOT to use JFlex?
 
-O projeto simula um pipeline real de ingestão de dados, totalmente containerizado.
+Despite superior performance at scale, Finite Automata are not "silver bullets". Stress tests revealed important *trade-offs*:
+
+* **Allocation Cost (Overhead):** JFlex allocates internal buffers (standardized at 16KB, optimized in this project to 4KB) to process streams. For very short (< 100 bytes) or simple logs, the cost of instantiating the Lexer (`new LogLexer()`) can be higher than the scanning time.
+* **Maintenance Complexity:** Introducing a code compilation step (`.flex` -> `.java`) adds complexity to the build and requires knowledge of compiler theory.
+
+### The "Truck vs Bicycle" Analogy
+
+> **Regex (Bicycle)**
+> Ideal for short distances. `java.util.regex` is highly optimized by the JVM for small strings. It's faster to start, but gets tired over long distances.
+
+> **JFlex (Truck)**
+> Has a "startup" cost (memory allocation), but once moving, processes massive and complex loads (nested JSONs, Gigabytes of text) without losing speed.
+
+### Verdict
+
+* **Use JFlex** when you have high throughput (thousands of logs/s) and complex structures.
+* **Use Regex** for simple validations or low volume.
+
+---
+
+### System Architecture
+
+The project simulates a real data ingestion pipeline, fully containerized.
 
 ![1-0_system_arc.png](assets/1-0_system_arc.png)
